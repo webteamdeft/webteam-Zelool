@@ -152,3 +152,7 @@ test("content hash changes when content changes and is stable otherwise", () => 
   assert.equal(a, contentHash({ name: "A", price: 19 }));
   assert.notEqual(a, contentHash({ name: "A", price: 20 }));
 });
+
+test("spec example: $10.87 at 85% becomes $21", () => {
+  assert.equal(calculatePrice(10.87, 85), 21); // 10.87 * 1.85 = 20.1095 -> up to 21
+});

@@ -197,10 +197,14 @@ async function syncItem(item, settings, admin, log) {
     title: item.name,
     descriptionHtml: buildDescriptionHtml(item.description, item.specs),
     status,
+    // The product's single default option. Shopify requires it whenever variants are set.
+    productOptions: [{ name: "Title", position: 1, values: [{ name: "Default Title" }] }],
     variants: [
       {
         ...(linked?.variantId ? { id: linked.variantId } : {}),
         sku: item.sku,
+        // Every product here is a single variant, so it uses Shopify's default option.
+        optionValues: [{ optionName: "Title", name: "Default Title" }],
         price: formatMoney(price),
         inventoryQuantities: [
           { locationId: settings.locationId, name: "available", quantity },
