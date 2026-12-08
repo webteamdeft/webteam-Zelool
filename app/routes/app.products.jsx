@@ -36,7 +36,13 @@ export const loader = async ({ request }) => {
   const requestedPage = Math.max(1, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1);
 
   const where = {};
-  if (q) where.OR = [{ sku: { contains: q } }, { name: { contains: q } }];
+  // Case-insensitive search (Postgres `contains` is case-sensitive by default)
+  if (q) {
+    where.OR = [
+      { sku: { contains: q, mode: "insensitive" } },
+      { name: { contains: q, mode: "insensitive" } },
+    ];
+  }
   if (STATUS_FILTERS[statusKey]) where.shopifyStatus = STATUS_FILTERS[statusKey];
 
   const [total, all, draft, published, notSynced] = await Promise.all([
