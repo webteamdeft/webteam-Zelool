@@ -1,8 +1,9 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
-# Client dev-store config (premiereyewear.com org). Run locally with `shopify app dev`.
+# Production config for the client store (premiereyewear.com org), hosted on Render.
+# Do NOT run `shopify app dev` with this config: it would repoint the live app to a tunnel.
 
 client_id = "f0ba67217b710b5e7b85a39d654b1e8c"
-application_url = "https://example.com"
+application_url = "https://webteam-zelool.onrender.com"
 embedded = true
 name = "Gina-Zelool"
 
@@ -52,7 +53,11 @@ api_version = "2026-10"
   query_filter = "product.status:'ACTIVE'"
 
 [auth]
-redirect_urls = [ "https://example.com/api/auth" ]
+redirect_urls = [
+  "https://webteam-zelool.onrender.com/auth/callback",
+  "https://webteam-zelool.onrender.com/api/auth"
+]
 
 [build]
-automatically_update_urls_on_dev = true
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true
