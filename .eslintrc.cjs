@@ -50,6 +50,8 @@ module.exports = {
       },
       rules: {
         "react/no-unknown-property": ["error", { ignore: ["variant"] }],
+        // Plain-JS project without the prop-types package; props are not runtime-validated.
+        "react/prop-types": "off",
       },
     },
 
@@ -84,6 +86,9 @@ module.exports = {
         ".graphqlrc.{js,ts}",
         "shopify.server.{js,ts}",
         "**/*.server.{js,ts}",
+        // Server-only resource routes (no UI), run in Node
+        "app/routes/api.*.{js,jsx}",
+        "app/routes/webhooks.*.{js,jsx}",
       ],
       env: {
         node: true,

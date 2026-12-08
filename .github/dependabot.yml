@@ -14,12 +14,13 @@ updates:
     # Dependabot defaults to 5 open pull requests at a time
     open-pull-requests-limit: 100
 
-    # Prisma 7+ is not supported by @shopify/shopify-app-session-storage-prisma
-    # (peer @prisma/client ^6). Remove this once that package supports it.
+    # No automatic MAJOR upgrades for npm packages. The app is pinned to what
+    # Shopify's libraries support (e.g. @shopify/shopify-app-react-router needs
+    # react-router ^7; the Prisma session storage needs @prisma/client ^6).
+    # Major upgrades (React, React Router, Vite, Prisma, ...) must be done by hand
+    # and tested on a dev store first. Minor and patch updates still come through.
     ignore:
-      - dependency-name: 'prisma'
-        update-types: ['version-update:semver-major']
-      - dependency-name: '@prisma/client'
+      - dependency-name: '*'
         update-types: ['version-update:semver-major']
 
     # Cooldown is the number of days after a release to wait until opening a PR
