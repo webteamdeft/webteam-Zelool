@@ -62,23 +62,40 @@ function parseJsonRows(text) {
   return data;
 }
 
+// Header names are matched case-insensitively and ignore surrounding spaces (trim() also
+// drops a leading byte-order mark from Excel/Sheets exports) and
+// spaces inside the name: "Price", " PRICE ", "Source Price" all work.
+function normalizeKey(key) {
+  return String(key).trim().toLowerCase().replace(/\s+/g, "_");
+}
+
 function normalizeRow(raw) {
+  const fields = {};
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    const normalized = normalizeKey(key);
+    if (!(normalized in fields)) fields[normalized] = value;
+  }
+
   const pick = (...keys) => {
     for (const key of keys) {
-      const value = raw?.[key];
+      const value = fields[key];
       if (value !== undefined && value !== null && String(value).trim() !== "") return value;
     }
     return undefined;
   };
 
-  const sku = String(pick("sku", "SKU") ?? "").trim();
+  const sku = String(pick("sku") ?? "").trim();
   if (!sku) return { error: "Missing SKU.", sku: null };
 
   const name = String(pick("name", "title") ?? "").trim();
   if (!name) return { error: "Missing product name.", sku };
 
-  const price = Number(pick("price", "source_price"));
-  if (!Number.isFinite(price) || price < 0) return { error: `Invalid price: ${pick("price", "source_price")}`, sku };
+  const priceRaw = pick("price", "source_price");
+  if (priceRaw === undefined) {
+    return { error: 'Missing price. The feed needs a "price" column with a number.', sku };
+  }
+  const price = Number(String(priceRaw).replace(/[$\s]/g, ""));
+  if (!Number.isFinite(price) || price < 0) return { error: `Invalid price: ${priceRaw}`, sku };
 
   const stockRaw = pick("stock", "quantity", "qty");
   const stock = stockRaw === undefined ? 0 : Math.trunc(Number(stockRaw));

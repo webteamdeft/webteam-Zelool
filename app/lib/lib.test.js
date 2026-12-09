@@ -82,6 +82,26 @@ test("CSV throws on an unclosed quote", () => {
 
 // ---------- Feed parsing ----------
 
+test("CSV headers are matched case-insensitively (Google Sheets layout)", () => {
+  const { items, errors } = parseFeed(
+    String.fromCharCode(0xfeff) + "SKU,name,Price,stock,images\n" +
+      "WJGM661730-02,Wholesale Square Metal Frames,6,20,https://cdn.example/a.jpg\n" +
+      "WJGM661730-03, Other Frame ,$7.50,3,",
+  );
+  assert.deepEqual(errors, []);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].sku, "WJGM661730-02");
+  assert.equal(items[0].price, 6);
+  assert.equal(items[0].stock, 20);
+  assert.deepEqual(items[0].images, ["https://cdn.example/a.jpg"]);
+  assert.equal(items[1].price, 7.5);
+});
+
+test("a missing price column gives a clear error", () => {
+  const { errors } = parseFeed("sku,name\nA1,Frame");
+  assert.match(errors[0].message, /Missing price/);
+});
+
 test("JSON feed is normalized", () => {
   const { items, errors } = parseFeed(
     JSON.stringify([
