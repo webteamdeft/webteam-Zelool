@@ -4,7 +4,7 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { pushVariantPrice } from "../lib/sync.server";
 import { publishFrames } from "../lib/publish.server";
-import { addFrameFromWesee } from "../lib/frame-import.server";
+import { addFrameFromWesee, fillFrameDetails } from "../lib/frame-import.server";
 import { getProductBySku } from "../lib/wesee.server";
 import {
   MAX_PUBLISH_PER_REQUEST,
@@ -12,8 +12,10 @@ import {
   STATUS_FILTERS,
   statusLabel,
 } from "../lib/publish.js";
+import { firstImage } from "../lib/wesee-format.js";
 
 const PAGE_SIZE = 50;
+const FILL_DETAILS_PER_RUN = 100;
 
 // SKUs that are not on the Products list yet are looked up in Wesee and added first, so a pasted
 // SKU shows up in search. A SKU Wesee doesn't know is left out here; publishing reports it.
@@ -45,12 +47,13 @@ export const loader = async ({ request }) => {
   }
   if (STATUS_FILTERS[statusKey]) where.shopifyStatus = STATUS_FILTERS[statusKey];
 
-  const [total, all, draft, published, notSynced] = await Promise.all([
+  const [total, all, draft, published, notSynced, missingDetails] = await Promise.all([
     prisma.frame.count({ where }),
     prisma.frame.count(),
     prisma.frame.count({ where: { shopifyStatus: "DRAFT" } }),
     prisma.frame.count({ where: { shopifyStatus: "ACTIVE" } }),
     prisma.frame.count({ where: { shopifyProductId: null } }),
+    prisma.frame.count({ where: { detailsFetchedAt: null } }),
   ]);
 
   // Nothing in the local list matched a typed SKU: check the Wesee catalog, so the user can add it.
@@ -95,6 +98,11 @@ export const loader = async ({ request }) => {
       id: f.id,
       sku: f.sku,
       name: f.name,
+      image: firstImage(f.images),
+      weseeId: f.weseeId,
+      material: f.material,
+      frameSize: f.frameSize,
+      frameSpec: f.frameSpec,
       sourcePrice: f.sourcePrice,
       price: f.price,
       priceLocked: f.priceLocked,
@@ -120,6 +128,7 @@ export const loader = async ({ request }) => {
     nextHref: page < lastPage ? hrefFor({ page: String(page + 1) }) : null,
     maxPublish: MAX_PUBLISH_PER_REQUEST,
     weseeMatch,
+    missingDetails,
   };
 };
 
@@ -151,6 +160,14 @@ export const action = async ({ request }) => {
       return { addedSku: sku, alreadyListed: status === "exists" };
     } catch (error) {
       return { addError: error.message };
+    }
+  }
+
+  if (intent === "fill-details") {
+    try {
+      return { fillResult: await fillFrameDetails({ limit: FILL_DETAILS_PER_RUN }) };
+    } catch (error) {
+      return { fillResult: { filled: 0, notFound: 0, remaining: null, error: error.message } };
     }
   }
 
@@ -214,6 +231,21 @@ function ProductRow({ frame, selected, onToggle }) {
           title={synced ? "" : "Run a sync before publishing this product"}
         />
       </td>
+      <td style={{ padding: 8 }}>
+        {frame.image ? (
+          <img
+            src={frame.image}
+            alt=""
+            loading="lazy"
+            width={40}
+            height={40}
+            style={{ objectFit: "contain", borderRadius: 4, background: "#f6f6f7", display: "block" }}
+          />
+        ) : (
+          "-"
+        )}
+      </td>
+      <td style={{ padding: 8 }}>{frame.weseeId ?? "-"}</td>
       <td style={{ padding: 8, fontFamily: "monospace" }}>{frame.sku}</td>
       <td style={{ padding: 8 }}>
         {frame.name}
@@ -224,6 +256,9 @@ function ProductRow({ frame, selected, onToggle }) {
           <div style={{ color: "#8a6116", fontSize: 12, marginTop: 4 }}>Not in latest feed</div>
         )}
       </td>
+      <td style={{ padding: 8 }}>{frame.material ?? "-"}</td>
+      <td style={{ padding: 8, whiteSpace: "nowrap" }}>{frame.frameSize ?? "-"}</td>
+      <td style={{ padding: 8 }}>{frame.frameSpec ?? "-"}</td>
       <td style={{ padding: 8 }}>${frame.sourcePrice.toFixed(2)}</td>
       <td style={{ padding: 8 }}>
         <input
@@ -306,13 +341,18 @@ function PublishResults({ results, error }) {
 }
 
 export default function Products() {
-  const { frames, q, statusKey, page, lastPage, total, counts, tabs, prevHref, nextHref, maxPublish, weseeMatch } =
-    useLoaderData();
+  const {
+    frames, q, statusKey, page, lastPage, total, counts, tabs, prevHref, nextHref, maxPublish, weseeMatch,
+    missingDetails,
+  } = useLoaderData();
   const actionData = useActionData();
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
   const addFetcher = useFetcher();
   const adding = addFetcher.state !== "idle";
+  const fillFetcher = useFetcher();
+  const filling = fillFetcher.state !== "idle";
+  const fillResult = fillFetcher.data?.fillResult;
 
   const [selected, setSelected] = useState(() => new Set());
   const [skuText, setSkuText] = useState("");
@@ -421,6 +461,32 @@ export default function Products() {
               </div>
             </div>
 
+            {(missingDetails > 0 || fillResult) && (
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", fontSize: 13 }}>
+                {missingDetails > 0 && (
+                  <button
+                    type="button"
+                    disabled={filling}
+                    onClick={() => fillFetcher.submit({ intent: "fill-details" }, { method: "POST" })}
+                  >
+                    {filling ? "Fetching from Wesee…" : `Fill in details from Wesee (${missingDetails})`}
+                  </button>
+                )}
+                {missingDetails > 0 && !fillResult && (
+                  <span style={{ color: "#6d7175" }}>
+                    Adds image, ID, material, size and spec. Nothing changes in Shopify.
+                  </span>
+                )}
+                {fillResult && (
+                  <span style={{ color: fillResult.error ? "#8e1f0b" : "#108043" }}>
+                    Filled {fillResult.filled}, not in Wesee {fillResult.notFound}
+                    {fillResult.remaining === null ? "" : `, ${fillResult.remaining} still to do`}.
+                    {fillResult.error ? ` Stopped: ${fillResult.error}` : ""}
+                  </span>
+                )}
+              </div>
+            )}
+
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
                 <thead>
@@ -434,8 +500,13 @@ export default function Products() {
                         aria-label="Select all on this page"
                       />
                     </th>
+                    <th style={{ padding: 8 }}>Image</th>
+                    <th style={{ padding: 8 }}>ID</th>
                     <th style={{ padding: 8 }}>SKU</th>
                     <th style={{ padding: 8 }}>Name</th>
+                    <th style={{ padding: 8 }}>Material</th>
+                    <th style={{ padding: 8 }}>Size</th>
+                    <th style={{ padding: 8 }}>Spec</th>
                     <th style={{ padding: 8 }}>Source</th>
                     <th style={{ padding: 8 }}>Price</th>
                     <th style={{ padding: 8, textAlign: "center" }}>Locked</th>

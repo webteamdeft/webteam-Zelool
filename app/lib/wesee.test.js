@@ -12,7 +12,47 @@ import {
   normalizeImages,
   formatProductCard,
   formatProductDetail,
+  frameDetails,
+  firstImage,
+  planFill,
 } from "./wesee-format.js";
+
+// ---------- Product doc fields (Material / Frame Size / Frame Spec) ----------
+
+test("frameDetails builds size and spec from Wesee fields", () => {
+  assert.deepEqual(
+    frameDetails({
+      id: 10216, material: " Metal ", shape: "Rectangle", frame_type: "Full rim", color: "Black",
+      lens_width: "52.0000", frame_bridge: "18.0000", temple_length: "140",
+    }),
+    { weseeId: "10216", material: "Metal", frameSize: "52-18-140", frameSpec: "Rectangle · Full rim · Black" },
+  );
+});
+
+test("frameDetails returns null for anything Wesee leaves blank", () => {
+  assert.deepEqual(
+    frameDetails({ lens_width: "52", frame_bridge: "", temple_length: "140", shape: "", color: "Black" }),
+    { weseeId: null, material: null, frameSize: null, frameSpec: "Black" },
+  );
+  assert.deepEqual(frameDetails({}), { weseeId: null, material: null, frameSize: null, frameSpec: null });
+});
+
+test("firstImage returns the first stored http(s) image, or null", () => {
+  assert.equal(firstImage('["https://x/a.jpg","https://x/b.jpg"]'), "https://x/a.jpg");
+  assert.equal(firstImage("[]"), null);
+  assert.equal(firstImage(null), null);
+  assert.equal(firstImage("not json"), null);
+  assert.equal(firstImage('["javascript:alert(1)"]'), null);
+});
+
+test("planFill saves a found product, stamps an unknown SKU and stops on an outage", () => {
+  const saved = planFill({ product: { id: 7, material: "Acetate", images_url: "https://x/a.jpg" } });
+  assert.equal(saved.action, "save");
+  assert.equal(saved.data.weseeId, "7");
+  assert.deepEqual(saved.data.images, ["https://x/a.jpg"]);
+  assert.deepEqual(planFill({ error: { code: "NOT_FOUND", message: "no" } }), { action: "stamp" });
+  assert.deepEqual(planFill({ error: { code: "NETWORK", message: "down" } }), { action: "stop", message: "down" });
+});
 
 // ---------- Signing ----------
 

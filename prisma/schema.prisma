@@ -53,7 +53,14 @@ model Frame {
   description            String?
   specs                  String    @default("{}")
   images                 String    @default("[]")
-  sourcePrice            Float
+  // Catalog details from Wesee, shown on the Products list. Kept apart from `specs`,
+  // which the sync overwrites from the supplier feed. Never sent to Shopify.
+  weseeId                String?
+  material               String?
+  frameSize              String?   // lens width-bridge-temple length, e.g. "52-18-140"
+  frameSpec              String?   // shape · frame type · colour
+  detailsFetchedAt       DateTime? // null = Wesee has not been asked for this product yet
+  sourcePrice           Float
   sourceStock            Int       @default(0)
   price                  Float     // price pushed to Shopify
   priceLocked            Boolean   @default(false)
