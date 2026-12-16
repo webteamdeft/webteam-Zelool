@@ -4,7 +4,10 @@ import { createHash } from "node:crypto";
 // Returns { items, errors } so one bad row never stops the whole feed.
 //
 // Accepted field names (first match wins):
-//   sku | SKU
+//   sku | SKU | Frame SKU
+//   frame_material | material     (optional; overrides the Wesee catalog value)
+//   frame_size | size             (optional; e.g. 52-18-140)
+//   frame_spec | spec             (optional; e.g. Rectangle · Full rim · Black)
 //   name | title
 //   price | source_price
 //   stock | quantity | qty
@@ -84,7 +87,7 @@ function normalizeRow(raw) {
     return undefined;
   };
 
-  const sku = String(pick("sku") ?? "").trim();
+  const sku = String(pick("sku", "frame_sku") ?? "").trim();
   if (!sku) return { error: "Missing SKU.", sku: null };
 
   const name = String(pick("name", "title") ?? "").trim();
@@ -105,9 +108,21 @@ function normalizeRow(raw) {
   const specs = parseSpecs(pick("specs"));
   const description = String(pick("description") ?? "").trim();
 
+  // The client's sheet columns. A filled-in cell overrides the Wesee catalog value;
+  // "fame_material" is the header as it is spelled in the client's sheet.
+  const cell = (...keys) => {
+    const value = pick(...keys);
+    return value === undefined ? null : String(value).trim();
+  };
+  const details = {
+    material: cell("frame_material", "fame_material", "material"),
+    frameSize: cell("frame_size", "size"),
+    frameSpec: cell("frame_spec", "spec"),
+  };
+
   return {
     sku,
-    item: { sku, name, price, stock, images, specs, description },
+    item: { sku, name, price, stock, images, specs, description, details },
   };
 }
 

@@ -58,6 +58,26 @@ supplier feed on every sync and feeds the Shopify description, so the new detail
   reports the result.
 - **Docs**: a line in `docs/OPERATIONS.md` and `CHANGELOG.md`.
 
+## Update, same day: send the three details to Shopify
+
+The client then asked for Frame Material, Frame Size and Frame Spec to show in Shopify admin after
+a sync. This replaces the "nothing changes in Shopify" non-goal for those three fields only.
+
+- **Source (picked: both):** the feed sheet value when the cell is filled in, otherwise Wesee's.
+  Sheet-only was rejected because the sheet's columns are blank today; Wesee-only because the
+  client could not correct a value.
+- **Feed** (`app/lib/feed.js`): optional columns `Frame Material` (also `Fame Material`, as the
+  sheet spells it), `Frame Size`, `Frame Spec`; `Frame SKU` accepted as the SKU column.
+- **Storage**: `feedMaterial`, `feedFrameSize`, `feedFrameSpec` on `Frame`, apart from the Wesee
+  columns, so clearing a sheet cell falls back to Wesee.
+- **Shopify** (`app/lib/sync.server.js`, `app/lib/frame-details.js`): product metafields
+  `custom.frame_material`, `custom.frame_size`, `custom.frame_spec`, single line text, sent in the
+  existing `productSet` call. Definitions are created pinned at the start of each sync; an existing
+  one is ignored. Blank on both sides sends nothing and does not clear a value already in Shopify.
+- **Wesee during sync**: a product never looked up is looked up once; after the first Wesee outage
+  in a run no more lookups are tried, and the sync carries on with sheet values.
+- The Products list shows the same winning value. Image and Wesee ID stay in the app only.
+
 ## Left to the builder
 
 Column order and exact styling, following the existing inline-style table.

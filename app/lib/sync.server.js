@@ -3,6 +3,89 @@ import { calculatePrice, formatMoney } from "./pricing.js";
 import { normalizeStock, resolveStatus } from "./inventory.js";
 import { parseFeed, contentHash } from "./feed.js";
 import { getSettings } from "./settings.server.js";
+import { getProductBySku } from "./wesee.server.js";
+import { planFill } from "./wesee-format.js";
+import {
+  DETAIL_METAFIELDS,
+  DETAIL_NAMESPACE,
+  DETAIL_TYPE,
+  buildMetafields,
+  resolveDetails,
+} from "./frame-details.js";
+
+const CREATE_METAFIELD_DEFINITION = `#graphql
+  mutation createFrameDetailDefinition($definition: MetafieldDefinitionInput!) {
+    metafieldDefinitionCreate(definition: $definition) {
+      createdDefinition { id }
+      userErrors { field message code }
+    }
+  }`;
+
+// Makes Frame Material / Size / Spec show on every product page in Shopify admin (pinned
+// metafields). Safe to run on every sync: an existing definition is reported as TAKEN and ignored.
+// A failure here never stops the sync; the values are still saved on the products.
+async function ensureDetailDefinitions(admin, log) {
+  for (const { key, name } of DETAIL_METAFIELDS) {
+    try {
+      const response = await admin.graphql(CREATE_METAFIELD_DEFINITION, {
+        variables: {
+          definition: {
+            namespace: DETAIL_NAMESPACE,
+            key,
+            name,
+            type: DETAIL_TYPE,
+            ownerType: "PRODUCT",
+            pin: true,
+          },
+        },
+      });
+      const json = await response.json();
+      const errors = [
+        ...(json.errors ?? []),
+        ...(json.data?.metafieldDefinitionCreate?.userErrors ?? []).filter((e) => e.code !== "TAKEN"),
+      ];
+      if (errors.length) {
+        await log("warn", null, `Could not set up the "${name}" field in Shopify: ${errors.map((e) => e.message).join("; ")}`);
+      } else if (json.data?.metafieldDefinitionCreate?.createdDefinition) {
+        await log("info", null, `Added the "${name}" field to products in Shopify.`);
+      }
+    } catch (error) {
+      await log("warn", null, `Could not set up the "${name}" field in Shopify: ${error.message}`);
+    }
+  }
+}
+
+// Wesee's Material / Size / Spec for a product, used when the sheet leaves a cell blank.
+// Products already looked up use what is stored. Others are looked up once here; after the first
+// Wesee outage in a run (run.weseeDown) no more lookups are tried, so a sync never waits on Wesee.
+// Returns { details, save } where `save` is what to store on the Frame (empty if nothing new).
+async function weseeDetailsFor(frame, sku, run, log) {
+  if (frame?.detailsFetchedAt) {
+    return {
+      details: { material: frame.material, frameSize: frame.frameSize, frameSpec: frame.frameSpec },
+      save: {},
+    };
+  }
+  if (run.weseeDown) return { details: {}, save: {} };
+
+  let plan;
+  try {
+    plan = planFill({ product: await getProductBySku(sku) });
+  } catch (error) {
+    plan = planFill({ error: { code: error?.code, message: error?.message } });
+  }
+
+  if (plan.action === "stop") {
+    run.weseeDown = true;
+    await log("warn", null, `Wesee details unavailable for this run (${plan.message}). Sheet values are still used.`);
+    return { details: {}, save: {} };
+  }
+  if (plan.action === "stamp") return { details: {}, save: { detailsFetchedAt: new Date() } };
+
+  // eslint-disable-next-line no-unused-vars
+  const { images, ...details } = plan.data;
+  return { details, save: { ...details, detailsFetchedAt: new Date() } };
+}
 
 const STALE_RUN_MS = 60 * 60 * 1000; // a "running" run older than this is treated as crashed
 const FEED_TIMEOUT_MS = 120 * 1000;
@@ -98,9 +181,12 @@ async function executeRun(runId, admin) {
       ...errors.map((error) => error.sku).filter(Boolean),
     ]);
 
+    await ensureDetailDefinitions(admin, log);
+    const run = { weseeDown: false };
+
     for (const item of items) {
       try {
-        counts[await syncItem(item, settings, admin, log)]++;
+        counts[await syncItem(item, settings, admin, log, run)]++;
       } catch (error) {
         counts.failed++;
         await log("error", item.sku, error.message);
@@ -141,7 +227,7 @@ async function finishRun(runId, counts, status) {
 }
 
 // Returns "created" | "updated" | "skipped". Throws on a Shopify or data error.
-async function syncItem(item, settings, admin, log) {
+async function syncItem(item, settings, admin, log, run) {
   const frame = await prisma.frame.findUnique({ where: { sku: item.sku } });
 
   // Reuse a Shopify product with this SKU if one exists (prevents duplicates).
@@ -168,6 +254,16 @@ async function syncItem(item, settings, admin, log) {
     outOfStockAction: settings.outOfStockAction,
   });
 
+  // Frame Material / Size / Spec: the sheet value when filled in, otherwise Wesee's.
+  const wesee = await weseeDetailsFor(frame, item.sku, run, log);
+  const metafields = buildMetafields(resolveDetails(item.details, wesee.details));
+  const detailData = {
+    feedMaterial: item.details?.material ?? null,
+    feedFrameSize: item.details?.frameSize ?? null,
+    feedFrameSpec: item.details?.frameSpec ?? null,
+    ...wesee.save,
+  };
+
   const images = item.images;
   const hash = contentHash({
     name: item.name,
@@ -176,6 +272,8 @@ async function syncItem(item, settings, admin, log) {
     images,
     price,
     quantity,
+    // Left out when there are none, so products without details keep their existing hash.
+    ...(metafields.length ? { metafields } : {}),
   });
 
   const unchanged =
@@ -187,7 +285,10 @@ async function syncItem(item, settings, admin, log) {
     !frame.lastError;
 
   if (unchanged) {
-    await prisma.frame.update({ where: { sku: item.sku }, data: { lastSyncedAt: new Date() } });
+    await prisma.frame.update({
+      where: { sku: item.sku },
+      data: { ...detailData, lastSyncedAt: new Date() },
+    });
     return "skipped";
   }
 
@@ -214,6 +315,7 @@ async function syncItem(item, settings, admin, log) {
     ...(imagesChanged && images.length
       ? { files: images.map((url) => ({ originalSource: url, contentType: "IMAGE" })) }
       : {}),
+    ...(metafields.length ? { metafields } : {}),
   };
 
   const response = await admin.graphql(PRODUCT_SET, {
@@ -241,6 +343,7 @@ async function syncItem(item, settings, admin, log) {
     description: item.description || null,
     specs: JSON.stringify(item.specs),
     images: JSON.stringify(images),
+    ...detailData,
     sourcePrice: item.price,
     sourceStock: item.stock,
     price,

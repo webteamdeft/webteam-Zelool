@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { calculatePrice } from "./pricing.js";
 import { normalizeStock, resolveStatus } from "./inventory.js";
 import { parseFeed, parseCsvRows, contentHash } from "./feed.js";
+import { resolveDetails, buildMetafields } from "./frame-details.js";
 
 // ---------- Pricing ----------
 
@@ -175,4 +176,39 @@ test("content hash changes when content changes and is stable otherwise", () => 
 
 test("spec example: $10.87 at 85% becomes $21", () => {
   assert.equal(calculatePrice(10.87, 85), 21); // 10.87 * 1.85 = 20.1095 -> up to 21
+});
+
+// ---------- Frame details from the feed sheet -> Shopify metafields ----------
+
+test("feed reads Frame Material / Frame Size / Frame Spec columns, including the sheet's typo", () => {
+  const { items, errors } = parseFeed(
+    "ID,Frame SKU,Name,Price,Fame Material,Frame Size,Frame Spec\n" +
+      "1,A1,Frame,10,Acetate,52-18-140,Round · Black\n",
+  );
+  assert.deepEqual(errors, []);
+  assert.deepEqual(items[0].details, { material: "Acetate", frameSize: "52-18-140", frameSpec: "Round · Black" });
+});
+
+test("feed details are null when the columns are blank or missing", () => {
+  const { items } = parseFeed("sku,name,price,Frame Material\nA1,Frame,10,\n");
+  assert.deepEqual(items[0].details, { material: null, frameSize: null, frameSpec: null });
+});
+
+test("resolveDetails: the sheet wins, Wesee fills the blanks", () => {
+  assert.deepEqual(
+    resolveDetails(
+      { material: "Acetate", frameSize: null, frameSpec: "  " },
+      { material: "Metal", frameSize: "52-18-140", frameSpec: null },
+    ),
+    { material: "Acetate", frameSize: "52-18-140", frameSpec: null },
+  );
+  assert.deepEqual(resolveDetails(undefined, undefined), { material: null, frameSize: null, frameSpec: null });
+});
+
+test("buildMetafields sends only the values that exist", () => {
+  assert.deepEqual(buildMetafields({ material: "Acetate", frameSize: null, frameSpec: "Round" }), [
+    { namespace: "custom", key: "frame_material", type: "single_line_text_field", value: "Acetate" },
+    { namespace: "custom", key: "frame_spec", type: "single_line_text_field", value: "Round" },
+  ]);
+  assert.deepEqual(buildMetafields({ material: null, frameSize: null, frameSpec: null }), []);
 });

@@ -60,6 +60,11 @@ model Frame {
   frameSize              String?   // lens width-bridge-temple length, e.g. "52-18-140"
   frameSpec              String?   // shape · frame type · colour
   detailsFetchedAt       DateTime? // null = Wesee has not been asked for this product yet
+  // The same three details as typed into the feed sheet. A filled-in value wins over Wesee's.
+  // The winning value is sent to Shopify as a product metafield (custom.frame_material, ...).
+  feedMaterial           String?
+  feedFrameSize          String?
+  feedFrameSpec          String?
   sourcePrice           Float
   sourceStock            Int       @default(0)
   price                  Float     // price pushed to Shopify
