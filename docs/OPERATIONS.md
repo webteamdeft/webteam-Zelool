@@ -11,6 +11,7 @@ Written for: the Deftsoft developer deploying the app and the client's store adm
 - **Locked prices** (Products page) are never changed by sync. Editing a price on the Products page pushes it to Shopify immediately.
 - **Stock**: negative source stock is pushed as 0 (warning logged). Zero stock is pushed as 0. Under the default rule, an ACTIVE product that reaches zero is moved back to DRAFT. Change this under settings ("Keep it published" to disable).
 - Products that disappear from the feed are flagged in the logs. They are **never deleted** from Shopify.
+- **Product details** (Products page): each product shows its image, Wesee ID, Material, Size (lens width-bridge-temple length, e.g. `52-18-140`) and Spec (shape · frame type · colour). These come from the Wesee catalog and are saved when a product is added from Wesee. For products that don't have them yet, click **Fill in details from Wesee** on the Products page (100 products per click). A blank value shows as `-`. These details stay in the app; nothing is sent to Shopify.
 - Every run is logged under **Sync & logs**, with per-SKU messages.
 
 ## Feed format

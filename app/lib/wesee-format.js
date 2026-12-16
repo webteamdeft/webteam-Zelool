@@ -68,6 +68,53 @@ export function normalizeImages(value) {
     .filter(Boolean);
 }
 
+// The client's product sheet columns that come from Wesee: ID, Frame Material, Frame Size, Frame Spec.
+//  - Frame Size: lens width - bridge - temple length, e.g. "52-18-140". Null unless all three exist.
+//  - Frame Spec: shape, frame type and colour, e.g. "Rectangle · Full rim · Black".
+// Anything Wesee leaves blank is null, and the Products list shows it as "-".
+export function frameDetails(product) {
+  const text = (value) => (isBlank(value) ? null : String(value).trim());
+
+  const measurements = [product?.lens_width, product?.frame_bridge, product?.temple_length];
+  const frameSize = measurements.some(isBlank) ? null : measurements.map(displayNumber).join("-");
+
+  const specParts = [product?.shape, product?.frame_type, product?.color].map(text).filter(Boolean);
+
+  return {
+    weseeId: text(product?.id),
+    material: text(product?.material),
+    frameSize,
+    frameSpec: specParts.length ? specParts.join(" · ") : null,
+  };
+}
+
+// First stored image URL for the Products list thumbnail, or null.
+// Stored images are a JSON array of URLs; only http(s) URLs are shown.
+export function firstImage(imagesJson) {
+  try {
+    const list = JSON.parse(imagesJson ?? "[]");
+    const url = Array.isArray(list) ? list[0] : null;
+    return typeof url === "string" && /^https?:\/\//i.test(url) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+// Decides what to do with one Wesee lookup when filling in details for an existing product.
+//   { product }                -> save its details (and images, for products that have none)
+//   NOT_FOUND                  -> stamp it as checked, so it is not looked up again on every click
+//   any other error (outage)   -> stop the run and leave the product for the next try
+export function planFill(outcome) {
+  if (outcome.product) {
+    return {
+      action: "save",
+      data: { ...frameDetails(outcome.product), images: normalizeImages(outcome.product.images_url) },
+    };
+  }
+  if (outcome.error?.code === "NOT_FOUND") return { action: "stamp" };
+  return { action: "stop", message: outcome.error?.message ?? "Wesee lookup failed." };
+}
+
 export function formatProductCard(product, now = new Date()) {
   const sale = isSaleActive(product, now);
   const stock = stockStatus(product.inventory);
