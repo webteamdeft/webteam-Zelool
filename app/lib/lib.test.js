@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { calculatePrice } from "./pricing.js";
-import { normalizeStock, resolveStatus } from "./inventory.js";
+import { normalizeStock, resolveStatus, isMissingProductError } from "./inventory.js";
 import { parseFeed, parseCsvRows, contentHash } from "./feed.js";
 import { resolveDetails, buildMetafields, resolveName, resolveSource } from "./frame-details.js";
 
@@ -273,4 +273,15 @@ test("resolveName: sheet name first, then the saved name, then Wesee, else null"
   assert.equal(resolveName("  ", "Saved", "Wesee"), "Saved");
   assert.equal(resolveName("", null, " Wesee "), "Wesee");
   assert.equal(resolveName("", undefined, ""), null);
+});
+
+test("isMissingProductError spots a product that was deleted in Shopify", () => {
+  assert.equal(
+    isMissingProductError([{ message: "Resource matching the identifier was not found.", code: null }]),
+    true,
+  );
+  assert.equal(isMissingProductError([{ message: "Product does not exist", code: "PRODUCT_DOES_NOT_EXIST" }]), true);
+  assert.equal(isMissingProductError([{ message: "Title can't be blank", code: "BLANK" }]), false);
+  assert.equal(isMissingProductError([]), false);
+  assert.equal(isMissingProductError(undefined), false);
 });
