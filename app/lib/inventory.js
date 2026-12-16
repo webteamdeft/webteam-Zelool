@@ -27,3 +27,14 @@ export function resolveStatus({ currentStatus, isNew, isOutOfStock, outOfStockAc
   if (isOutOfStock && outOfStockAction === "draft") return "DRAFT";
   return currentStatus;
 }
+
+// True when Shopify says the product (or variant) the app is linked to no longer exists,
+// which happens when it was deleted by hand in Shopify admin. The sync then forgets the old
+// link and creates the product again as a draft.
+export function isMissingProductError(userErrors) {
+  return (userErrors ?? []).some(
+    (error) =>
+      /NOT_FOUND|DOES_NOT_EXIST/i.test(String(error?.code ?? "")) ||
+      /not found|does not exist/i.test(String(error?.message ?? "")),
+  );
+}

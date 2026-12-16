@@ -1,6 +1,6 @@
 import prisma from "../db.server";
 import { calculatePrice, formatMoney } from "./pricing.js";
-import { normalizeStock, resolveStatus } from "./inventory.js";
+import { isMissingProductError, normalizeStock, resolveStatus } from "./inventory.js";
 import { parseFeed, contentHash } from "./feed.js";
 import { getSettings } from "./settings.server.js";
 import { getProductBySku } from "./wesee.server.js";
@@ -249,7 +249,7 @@ async function finishRun(runId, counts, status) {
 }
 
 // Returns "created" | "updated" | "skipped". Throws on a Shopify or data error.
-async function syncItem(item, settings, admin, log, run) {
+async function syncItem(item, settings, admin, log, run, isRetry = false) {
   const frame = await prisma.frame.findUnique({ where: { sku: item.sku } });
 
   // Reuse a Shopify product with this SKU if one exists (prevents duplicates).
@@ -374,6 +374,28 @@ async function syncItem(item, settings, admin, log, run) {
   }
   const payload = json.data?.productSet;
   if (!payload) throw new Error("Shopify returned no result for productSet.");
+  // The linked product was deleted in Shopify admin: forget the old link and run this product
+  // again. The second pass looks it up by SKU and, if it is really gone, creates it as a new draft.
+  if (
+    payload.userErrors?.length &&
+    frame?.shopifyProductId &&
+    !isRetry &&
+    isMissingProductError(payload.userErrors)
+  ) {
+    await prisma.frame.update({
+      where: { sku: item.sku },
+      data: {
+        shopifyProductId: null,
+        shopifyVariantId: null,
+        shopifyInventoryItemId: null,
+        shopifyStatus: null,
+        contentHash: null,
+        images: "[]",
+      },
+    });
+    await log("warn", item.sku, "Its Shopify product was deleted. Creating it again as a draft.");
+    return syncItem(item, settings, admin, log, run, true);
+  }
   if (payload.userErrors?.length) {
     throw new Error(`Shopify rejected the product: ${payload.userErrors.map((e) => e.message).join("; ")}`);
   }
