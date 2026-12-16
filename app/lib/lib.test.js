@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { calculatePrice } from "./pricing.js";
 import { normalizeStock, resolveStatus } from "./inventory.js";
 import { parseFeed, parseCsvRows, contentHash } from "./feed.js";
-import { resolveDetails, buildMetafields } from "./frame-details.js";
+import { resolveDetails, buildMetafields, resolveName, resolveSource } from "./frame-details.js";
 
 // ---------- Pricing ----------
 
@@ -98,9 +98,56 @@ test("CSV headers are matched case-insensitively (Google Sheets layout)", () => 
   assert.equal(items[1].price, 7.5);
 });
 
-test("a missing price column gives a clear error", () => {
-  const { errors } = parseFeed("sku,name\nA1,Frame");
-  assert.match(errors[0].message, /Missing price/);
+test("a sheet with only SKUs is accepted; price, stock and images come from Wesee during sync", () => {
+  const { items, errors } = parseFeed("SKU\nFA0457-02\nVFP0306-03\n");
+  assert.deepEqual(errors, []);
+  assert.deepEqual(items[0], {
+    sku: "FA0457-02", name: "", price: null, stock: null, images: [], specs: {}, description: "",
+    details: { material: null, frameSize: null, frameSpec: null },
+  });
+});
+
+test("a price that is filled in but not a number is still rejected", () => {
+  const { errors } = parseFeed("sku,price\nA1,abc");
+  assert.match(errors[0].message, /Invalid price/);
+});
+
+test("resolveSource: the sheet wins for price, stock and images", () => {
+  assert.deepEqual(
+    resolveSource(
+      { price: 5, stock: 2, images: ["https://s/a.jpg"] },
+      { price: "9.1300", inventory: "6", images_url: "https://w/a.jpg" },
+      { sourcePrice: 1, sourceStock: 1, images: '["https://f/a.jpg"]' },
+    ),
+    { price: 5, stock: 2, images: ["https://s/a.jpg"] },
+  );
+});
+
+test("resolveSource: blanks in the sheet are filled from Wesee", () => {
+  assert.deepEqual(
+    resolveSource(
+      { price: null, stock: null, images: [] },
+      { price: "9.1300", inventory: "6.0000", images_url: ["https://w/a.jpg", "not-a-url"] },
+      null,
+    ),
+    { price: 9.13, stock: 6, images: ["https://w/a.jpg"] },
+  );
+});
+
+test("resolveSource: with Wesee unavailable, the values saved in the app are used", () => {
+  assert.deepEqual(
+    resolveSource({ price: null, stock: null, images: [] }, null, {
+      sourcePrice: 9.13, sourceStock: 6, images: '["https://f/a.jpg"]',
+    }),
+    { price: 9.13, stock: 6, images: ["https://f/a.jpg"] },
+  );
+  assert.deepEqual(resolveSource({ price: null, stock: null, images: [] }, null, null), {
+    price: null, stock: 0, images: [],
+  });
+});
+
+test("resolveSource: a sheet stock of 0 is kept and not replaced by Wesee stock", () => {
+  assert.equal(resolveSource({ price: 5, stock: 0, images: [] }, { inventory: "9" }, null).stock, 0);
 });
 
 test("JSON feed is normalized", () => {
@@ -144,8 +191,9 @@ test("bad rows are reported but do not stop good rows", () => {
       { sku: "NONAME", price: 5 },
     ]),
   );
-  assert.deepEqual(items.map((i) => i.sku), ["OK"]);
-  assert.equal(errors.length, 3);
+  // A row without a name is no longer a bad row: its name comes from Wesee during sync.
+  assert.deepEqual(items.map((i) => i.sku), ["OK", "NONAME"]);
+  assert.equal(errors.length, 2);
   assert.equal(errors[0].sku, null);
   assert.match(errors[1].message, /Invalid price/);
 });
@@ -211,4 +259,18 @@ test("buildMetafields sends only the values that exist", () => {
     { namespace: "custom", key: "frame_spec", type: "single_line_text_field", value: "Round" },
   ]);
   assert.deepEqual(buildMetafields({ material: null, frameSize: null, frameSpec: null }), []);
+});
+
+test("a feed row without a name is accepted; the name comes from Wesee during sync", () => {
+  const { items, errors } = parseFeed("ID,Frame SKU,Price,Markup\n10216,WJGM661730-02,6.00,11.10\n");
+  assert.deepEqual(errors, []);
+  assert.equal(items[0].sku, "WJGM661730-02");
+  assert.equal(items[0].name, "");
+});
+
+test("resolveName: sheet name first, then the saved name, then Wesee, else null", () => {
+  assert.equal(resolveName("Sheet", "Saved", "Wesee"), "Sheet");
+  assert.equal(resolveName("  ", "Saved", "Wesee"), "Saved");
+  assert.equal(resolveName("", null, " Wesee "), "Wesee");
+  assert.equal(resolveName("", undefined, ""), null);
 });

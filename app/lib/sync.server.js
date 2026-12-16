@@ -10,7 +10,10 @@ import {
   DETAIL_NAMESPACE,
   DETAIL_TYPE,
   buildMetafields,
+  needsWesee,
   resolveDetails,
+  resolveSource,
+  resolveName,
 } from "./frame-details.js";
 
 const CREATE_METAFIELD_DEFINITION = `#graphql
@@ -58,33 +61,52 @@ async function ensureDetailDefinitions(admin, log) {
 // Wesee's Material / Size / Spec for a product, used when the sheet leaves a cell blank.
 // Products already looked up use what is stored. Others are looked up once here; after the first
 // Wesee outage in a run (run.weseeDown) no more lookups are tried, so a sync never waits on Wesee.
-// Returns { details, save } where `save` is what to store on the Frame (empty if nothing new).
-async function weseeDetailsFor(frame, sku, run, log) {
-  if (frame?.detailsFetchedAt) {
-    return {
-      details: { material: frame.material, frameSize: frame.frameSize, frameSpec: frame.frameSpec },
-      save: {},
-    };
+// Returns { details, name, save }: `name` is Wesee's product name when a lookup happened (else null),
+// and `save` is what to store on the Frame (empty if nothing new).
+//
+// `needLive` is true when the sheet leaves price, stock or images blank: Wesee is then asked on
+// every sync, so stock and price stay current. `product` is the live Wesee product, or null when
+// it was not asked, is unknown to Wesee, or Wesee could not be reached.
+async function weseeDetailsFor(frame, sku, run, log, needLive = false) {
+  const saved = frame?.detailsFetchedAt
+    ? { material: frame.material, frameSize: frame.frameSize, frameSpec: frame.frameSpec }
+    : {};
+
+  if (frame?.detailsFetchedAt && !needLive) {
+    return { details: saved, name: null, product: null, save: {} };
   }
-  if (run.weseeDown) return { details: {}, save: {} };
+  if (run.weseeDown) return { details: saved, name: null, product: null, save: {} };
 
   let plan;
+  let product = null;
   try {
-    plan = planFill({ product: await getProductBySku(sku) });
+    product = await getProductBySku(sku);
+    plan = planFill({ product });
   } catch (error) {
     plan = planFill({ error: { code: error?.code, message: error?.message } });
   }
 
   if (plan.action === "stop") {
     run.weseeDown = true;
-    await log("warn", null, `Wesee details unavailable for this run (${plan.message}). Sheet values are still used.`);
-    return { details: {}, save: {} };
+    await log(
+      "warn",
+      null,
+      `Wesee could not be reached for this run (${plan.message}). Sheet values and the values saved from the last sync are used.`,
+    );
+    return { details: saved, name: null, product: null, save: {} };
   }
-  if (plan.action === "stamp") return { details: {}, save: { detailsFetchedAt: new Date() } };
+  if (plan.action === "stamp") {
+    return { details: saved, name: null, product: null, save: { detailsFetchedAt: new Date() } };
+  }
 
   // eslint-disable-next-line no-unused-vars
   const { images, ...details } = plan.data;
-  return { details, save: { ...details, detailsFetchedAt: new Date() } };
+  return {
+    details,
+    name: product?.name ?? null,
+    product,
+    save: { ...details, detailsFetchedAt: new Date() },
+  };
 }
 
 const STALE_RUN_MS = 60 * 60 * 1000; // a "running" run older than this is treated as crashed
@@ -242,9 +264,20 @@ async function syncItem(item, settings, admin, log, run) {
 
   const isNewToShopify = !linked;
   const priceLocked = frame?.priceLocked ?? false;
-  const price = priceLocked ? frame.price : calculatePrice(item.price, settings.markupPercent);
 
-  const { quantity, isOutOfStock, warning } = normalizeStock(item.stock);
+  // Price, stock and images: the sheet value when filled in, otherwise Wesee's (asked live),
+  // otherwise what was saved last time. Material / Size / Spec and the name use the same lookup.
+  const wesee = await weseeDetailsFor(frame, item.sku, run, log, needsWesee(item));
+  const source = resolveSource(item, wesee.product, frame);
+  if (source.price === null) {
+    throw new Error(
+      "No price: the sheet has no price for this SKU and Wesee did not return one. Add a Price column to the sheet, or check the SKU in the Wesee catalog.",
+    );
+  }
+
+  const price = priceLocked ? frame.price : calculatePrice(source.price, settings.markupPercent);
+
+  const { quantity, isOutOfStock, warning } = normalizeStock(source.stock);
   if (warning) await log("warn", item.sku, warning);
 
   const status = resolveStatus({
@@ -255,8 +288,18 @@ async function syncItem(item, settings, admin, log, run) {
   });
 
   // Frame Material / Size / Spec: the sheet value when filled in, otherwise Wesee's.
-  const wesee = await weseeDetailsFor(frame, item.sku, run, log);
   const metafields = buildMetafields(resolveDetails(item.details, wesee.details));
+
+  // The sheet's name when it has one; otherwise the name saved for this product or Wesee's.
+  const name = resolveName(item.name, frame?.name, wesee.name);
+  if (!name) {
+    if (Object.keys(wesee.save).length) {
+      await prisma.frame.updateMany({ where: { sku: item.sku }, data: wesee.save });
+    }
+    throw new Error(
+      "No product name: the sheet has no name for this SKU and Wesee did not return one. Add a name column to the sheet, or check the SKU in the Wesee catalog.",
+    );
+  }
   const detailData = {
     feedMaterial: item.details?.material ?? null,
     feedFrameSize: item.details?.frameSize ?? null,
@@ -264,9 +307,9 @@ async function syncItem(item, settings, admin, log, run) {
     ...wesee.save,
   };
 
-  const images = item.images;
+  const images = source.images;
   const hash = contentHash({
-    name: item.name,
+    name,
     description: item.description,
     specs: item.specs,
     images,
@@ -295,7 +338,7 @@ async function syncItem(item, settings, admin, log, run) {
   const imagesChanged = isNewToShopify || !frame || frame.images !== JSON.stringify(images);
 
   const input = {
-    title: item.name,
+    title: name,
     descriptionHtml: buildDescriptionHtml(item.description, item.specs),
     status,
     // The product's single default option. Shopify requires it whenever variants are set.
@@ -339,13 +382,13 @@ async function syncItem(item, settings, admin, log, run) {
   const variant = product.variants.nodes[0];
 
   const data = {
-    name: item.name,
+    name,
     description: item.description || null,
     specs: JSON.stringify(item.specs),
     images: JSON.stringify(images),
     ...detailData,
-    sourcePrice: item.price,
-    sourceStock: item.stock,
+    sourcePrice: source.price,
+    sourceStock: source.stock,
     price,
     stock: quantity,
     shopifyProductId: product.id,

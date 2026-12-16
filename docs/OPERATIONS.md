@@ -17,7 +17,7 @@ Written for: the Deftsoft developer deploying the app and the client's store adm
 
 ## Feed format
 
-Each product needs `sku` (or `Frame SKU`), `name` and `price`. Optional: `stock`, `images`, `description`, `specs`, and the sheet columns `Frame Material`, `Frame Size`, `Frame Spec`.
+Only `sku` (or `Frame SKU`) is required. A sheet that is just a list of SKUs works: for each of `name`, `price`, `stock` and `images`, a blank cell or a missing column is filled from the Wesee catalog on every sync, and a filled-in cell wins over Wesee. `price` is the source price before markup. If Wesee can't be reached, the values saved by the last sync are used; a product with no name or no price from any source is reported as an error and skipped. Other optional columns: `description`, `specs`, and `Frame Material`, `Frame Size`, `Frame Spec`.
 
 JSON:
 
