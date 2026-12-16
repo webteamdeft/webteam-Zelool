@@ -100,9 +100,10 @@ export const loader = async ({ request }) => {
       name: f.name,
       image: firstImage(f.images),
       weseeId: f.weseeId,
-      material: f.material,
-      frameSize: f.frameSize,
-      frameSpec: f.frameSpec,
+      // What Shopify gets: the sheet value when filled in, otherwise Wesee's.
+      material: f.feedMaterial || f.material,
+      frameSize: f.feedFrameSize || f.frameSize,
+      frameSpec: f.feedFrameSpec || f.frameSpec,
       sourcePrice: f.sourcePrice,
       price: f.price,
       priceLocked: f.priceLocked,

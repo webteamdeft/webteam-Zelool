@@ -4,11 +4,15 @@ import { createHash } from "node:crypto";
 // Returns { items, errors } so one bad row never stops the whole feed.
 //
 // Accepted field names (first match wins):
-//   sku | SKU
-//   name | title
-//   price | source_price
-//   stock | quantity | qty
-//   images | image      (JSON array, or URLs separated by "|" or ",")
+//   sku | SKU | Frame SKU
+//   frame_material | material     (optional; overrides the Wesee catalog value)
+//   frame_size | size             (optional; e.g. 52-18-140)
+//   frame_spec | spec             (optional; e.g. Rectangle · Full rim · Black)
+//   name | title                  (optional; when blank the Wesee catalog name is used)
+//   price | source_price          (optional; blank = Wesee price. This is the SOURCE price, before markup)
+//   stock | quantity | qty        (optional; blank = Wesee stock)
+//   images | image      (JSON array, or URLs separated by "|" or ","; optional, blank = Wesee images)
+// Only the SKU is required: a sheet that is just a list of SKUs syncs everything from Wesee.
 //   description
 //   specs               (JSON object, or "Key: value | Key: value")
 
@@ -84,30 +88,44 @@ function normalizeRow(raw) {
     return undefined;
   };
 
-  const sku = String(pick("sku") ?? "").trim();
+  const sku = String(pick("sku", "frame_sku") ?? "").trim();
   if (!sku) return { error: "Missing SKU.", sku: null };
 
+  // Optional: a row without a name gets its name from the Wesee catalog during sync.
   const name = String(pick("name", "title") ?? "").trim();
-  if (!name) return { error: "Missing product name.", sku };
 
   const priceRaw = pick("price", "source_price");
-  if (priceRaw === undefined) {
-    return { error: 'Missing price. The feed needs a "price" column with a number.', sku };
+  // Price, stock and images are optional. A blank one is null (or an empty list) here and the
+  // sync fills it from the Wesee catalog. A value that is filled in but unusable is still an error.
+  let price = null;
+  if (priceRaw !== undefined) {
+    price = Number(String(priceRaw).replace(/[$\s]/g, ""));
+    if (!Number.isFinite(price) || price < 0) return { error: `Invalid price: ${priceRaw}`, sku };
   }
-  const price = Number(String(priceRaw).replace(/[$\s]/g, ""));
-  if (!Number.isFinite(price) || price < 0) return { error: `Invalid price: ${priceRaw}`, sku };
 
   const stockRaw = pick("stock", "quantity", "qty");
-  const stock = stockRaw === undefined ? 0 : Math.trunc(Number(stockRaw));
-  if (!Number.isFinite(stock)) return { error: `Invalid stock: ${stockRaw}`, sku };
+  const stock = stockRaw === undefined ? null : Math.trunc(Number(stockRaw));
+  if (stock !== null && !Number.isFinite(stock)) return { error: `Invalid stock: ${stockRaw}`, sku };
 
   const images = parseImages(pick("images", "image"));
   const specs = parseSpecs(pick("specs"));
   const description = String(pick("description") ?? "").trim();
 
+  // The client's sheet columns. A filled-in cell overrides the Wesee catalog value;
+  // "fame_material" is the header as it is spelled in the client's sheet.
+  const cell = (...keys) => {
+    const value = pick(...keys);
+    return value === undefined ? null : String(value).trim();
+  };
+  const details = {
+    material: cell("frame_material", "fame_material", "material"),
+    frameSize: cell("frame_size", "size"),
+    frameSpec: cell("frame_spec", "spec"),
+  };
+
   return {
     sku,
-    item: { sku, name, price, stock, images, specs, description },
+    item: { sku, name, price, stock, images, specs, description, details },
   };
 }
 

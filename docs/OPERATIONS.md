@@ -11,12 +11,13 @@ Written for: the Deftsoft developer deploying the app and the client's store adm
 - **Locked prices** (Products page) are never changed by sync. Editing a price on the Products page pushes it to Shopify immediately.
 - **Stock**: negative source stock is pushed as 0 (warning logged). Zero stock is pushed as 0. Under the default rule, an ACTIVE product that reaches zero is moved back to DRAFT. Change this under settings ("Keep it published" to disable).
 - Products that disappear from the feed are flagged in the logs. They are **never deleted** from Shopify.
-- **Product details** (Products page): each product shows its image, Wesee ID, Material, Size (lens width-bridge-temple length, e.g. `52-18-140`) and Spec (shape · frame type · colour). These come from the Wesee catalog and are saved when a product is added from Wesee. For products that don't have them yet, click **Fill in details from Wesee** on the Products page (100 products per click). A blank value shows as `-`. These details stay in the app; nothing is sent to Shopify.
+- **Product details** (Products page): each product shows its image, Wesee ID, Material, Size (lens width-bridge-temple length, e.g. `52-18-140`) and Spec (shape · frame type · colour). These come from the Wesee catalog and are saved when a product is added from Wesee. For products that don't have them yet, click **Fill in details from Wesee** on the Products page (100 products per click). A blank value shows as `-`.
+- **Frame Material, Frame Size and Frame Spec in Shopify**: every sync saves these three on the Shopify product as metafields (`custom.frame_material`, `custom.frame_size`, `custom.frame_spec`). They show on the product page in Shopify admin under **Metafields**; the first sync sets the three fields up and pins them. The value comes from the feed sheet when the cell is filled in (columns `Frame Material`, `Frame Size`, `Frame Spec`), otherwise from the Wesee catalog. If both are blank, nothing is sent and whatever is already in Shopify is left as it is. Image and Wesee ID stay in the app only.
 - Every run is logged under **Sync & logs**, with per-SKU messages.
 
 ## Feed format
 
-Each product needs `sku`, `name` and `price`. Optional: `stock`, `images`, `description`, `specs`.
+Only `sku` (or `Frame SKU`) is required. A sheet that is just a list of SKUs works: for each of `name`, `price`, `stock` and `images`, a blank cell or a missing column is filled from the Wesee catalog on every sync, and a filled-in cell wins over Wesee. `price` is the source price before markup. If Wesee can't be reached, the values saved by the last sync are used; a product with no name or no price from any source is reported as an error and skipped. Other optional columns: `description`, `specs`, and `Frame Material`, `Frame Size`, `Frame Spec`.
 
 JSON:
 
